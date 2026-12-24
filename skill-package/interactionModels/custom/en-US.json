@@ -1,7 +1,7 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "jarvis assistant",
+      "invocationName": "nemo assistant",
       "intents": [
         {
           "name": "ConversationIntent",
