@@ -1,0 +1,63 @@
+import { RequestEnvelope } from "ask-sdk-model";
+import {
+  SkillRequestSignatureVerifier,
+  TimestampVerifier,
+} from "ask-sdk-express-adapter";
+import { skillInstance } from "./alexa/handler";
+
+interface Env {
+  ALEXA_SKILL_ID: string;
+}
+
+const signatureVerifier = new SkillRequestSignatureVerifier();
+const timestampVerifier = new TimestampVerifier();
+
+function getApplicationId(envelope: RequestEnvelope): string | undefined {
+  const request = envelope as any;
+  return (
+    request.context?.System?.application?.applicationId ??
+    request.session?.application?.applicationId
+  );
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method !== "POST") {
+      return new Response("Method not allowed", { status: 405 });
+    }
+
+    const body = await request.text();
+    const headers = Object.fromEntries(request.headers.entries());
+
+    try {
+      await signatureVerifier.verify(body, headers);
+      await timestampVerifier.verify(body);
+    } catch {
+      return new Response("Invalid Alexa request", { status: 400 });
+    }
+
+    let envelope: RequestEnvelope;
+    try {
+      envelope = JSON.parse(body) as RequestEnvelope;
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+
+    if (!env.ALEXA_SKILL_ID || getApplicationId(envelope) !== env.ALEXA_SKILL_ID) {
+      return new Response("Unexpected Alexa skill ID", { status: 400 });
+    }
+
+    try {
+      const response = await skillInstance.invoke(envelope);
+      return new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
+    } catch (error) {
+      console.error("Alexa skill invocation failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      return new Response("Skill request failed", { status: 500 });
+    }
+  },
+};

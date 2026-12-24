@@ -1,0 +1,23 @@
+{
+  "name": "alexa-ai-skill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Alexa custom skill backend for an AI-backed voice conversation",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "ask-sdk-core": "^2.14.0",
+    "ask-sdk-express-adapter": "^2.14.0",
+    "openai": "^7.82.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.147",
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.177.0"
+  }
+}
