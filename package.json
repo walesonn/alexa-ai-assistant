@@ -6,12 +6,16 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "pm2:start": "pm2 start ecosystem.config.cjs --env production",
+    "pm2:restart": "pm2 restart alexa-jarvis-skill --update-env",
     "cf:dev": "wrangler dev",
     "cf:deploy": "wrangler deploy"
   },
   "dependencies": {
     "ask-sdk-core": "^2.14.0",
     "ask-sdk-express-adapter": "^2.14.0",
+    "dotenv": "^18.0.10",
     "openai": "^7.82.1"
   },
   "devDependencies": {

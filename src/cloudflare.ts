@@ -22,6 +22,19 @@ function getApplicationId(envelope: RequestEnvelope): string | undefined {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    console.log("Worker request received", {
+      method: request.method,
+      path: url.pathname,
+    });
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
+    }
+
     if (request.method !== "POST") {
       return new Response("Method not allowed", { status: 405 });
     }
@@ -32,18 +45,28 @@ export default {
     try {
       await signatureVerifier.verify(body, headers);
       await timestampVerifier.verify(body);
-    } catch {
+    } catch (error) {
+      console.warn("Alexa request verification failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       return new Response("Invalid Alexa request", { status: 400 });
     }
 
     let envelope: RequestEnvelope;
     try {
       envelope = JSON.parse(body) as RequestEnvelope;
-    } catch {
+    } catch (error) {
+      console.warn("Alexa request JSON parsing failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       return new Response("Invalid JSON", { status: 400 });
     }
 
     if (!env.ALEXA_SKILL_ID || getApplicationId(envelope) !== env.ALEXA_SKILL_ID) {
+      console.warn("Alexa skill ID check failed", {
+        configured: Boolean(env.ALEXA_SKILL_ID),
+        applicationIdPresent: Boolean(getApplicationId(envelope)),
+      });
       return new Response("Unexpected Alexa skill ID", { status: 400 });
     }
 
