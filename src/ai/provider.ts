@@ -5,8 +5,24 @@ export interface ConversationMessage {
   content: string;
 }
 
+export interface ToolCallRequest {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface ProviderResult {
+  text?: string;
+  toolCalls: ToolCallRequest[];
+}
+
 export interface ConversationProvider {
-  respond(messages: ConversationMessage[], locale: string): Promise<string>;
+  respond(
+    messages: Array<ConversationMessage | Record<string, unknown>>,
+    locale: string,
+    tools?: Array<Record<string, unknown>>,
+    timeoutMs?: number,
+  ): Promise<ProviderResult>;
 }
 
 export function createConversationProvider(): ConversationProvider {
@@ -18,7 +34,7 @@ export function createConversationProvider(): ConversationProvider {
   let client: OpenAI | undefined;
 
   return {
-    async respond(messages, locale) {
+    async respond(messages, locale, tools = [], timeoutMs = 6_500) {
       if (!apiKey) throw new Error("NVIDIA_API_KEY is not configured");
       client ??= new OpenAI({
         apiKey,
@@ -34,6 +50,7 @@ export function createConversationProvider(): ConversationProvider {
         model,
         stream: false,
         max_tokens: 256,
+        ...(tools.length ? { tools: tools as any, tool_choice: "auto" as const } : {}),
         messages: [
           {
             role: "system",
@@ -43,13 +60,19 @@ export function createConversationProvider(): ConversationProvider {
               "Do not claim to control devices or use connected services unless a tool result confirms it.",
             ].join(" "),
           },
-          ...messages,
-        ],
-      });
+          ...messages as any[],
+        ] as any,
+      }, { timeout: timeoutMs, maxRetries: 0 });
 
-      const text = response.choices[0]?.message.content?.trim();
-      if (!text) throw new Error("NVIDIA API returned no text output");
-      return text;
+      const message = response.choices[0]?.message;
+      const text = message?.content?.trim() || undefined;
+      const toolCalls = (message?.tool_calls ?? []).flatMap((call) =>
+        call.type === "function"
+          ? [{ id: call.id, name: call.function.name, arguments: call.function.arguments }]
+          : [],
+      );
+      if (!text && toolCalls.length === 0) throw new Error("NVIDIA API returned no text output");
+      return { text, toolCalls };
     },
   };
 }

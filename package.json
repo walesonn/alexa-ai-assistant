@@ -13,6 +13,8 @@
     "cf:deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ajv": "^8.20.0",
     "ask-sdk-core": "^2.14.0",
     "ask-sdk-express-adapter": "^2.14.0",
     "dotenv": "^18.0.10",

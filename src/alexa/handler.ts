@@ -59,10 +59,15 @@ const LaunchRequestHandler: RequestHandler = {
         [],
         "A user just launched the skill. Greet them briefly and invite them to speak.",
         input.requestEnvelope.request.locale ?? "en-US",
+        input.requestEnvelope.request.requestId,
       );
       input.attributesManager.setSessionAttributes({ messages: result.messages });
       return speak(input, result.text);
-    } catch {
+    } catch (error) {
+      console.error("AI launch response failed", {
+        requestId: input.requestEnvelope.request.requestId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
     }
   },
@@ -93,10 +98,15 @@ const ConversationIntentHandler: RequestHandler = {
         getSessionMessages(input),
         userText,
         input.requestEnvelope.request.locale ?? "en-US",
+        input.requestEnvelope.request.requestId,
       );
       input.attributesManager.setSessionAttributes({ messages: result.messages });
       return speak(input, result.text);
-    } catch {
+    } catch (error) {
+      console.error("AI conversation response failed", {
+        requestId: input.requestEnvelope.request.requestId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
     }
   },
@@ -115,10 +125,15 @@ const EnglishPracticeIntentHandler: RequestHandler = {
         getSessionMessages(input),
         "Start an English practice session. Speak only in natural English. Ask me one simple question at a time and wait for my answer. When I answer, gently correct important grammar or word-choice mistakes, briefly explain the correction, and keep the conversation going with one follow-up question. Adapt to my level.",
         input.requestEnvelope.request.locale ?? "en-US",
+        input.requestEnvelope.request.requestId,
       );
       input.attributesManager.setSessionAttributes({ messages: result.messages });
       return speak(input, result.text);
-    } catch {
+    } catch (error) {
+      console.error("English practice response failed", {
+        requestId: input.requestEnvelope.request.requestId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       return speak(input, FALLBACK_EN);
     }
   },
@@ -136,8 +151,8 @@ const HelpIntentHandler: RequestHandler = {
       input,
       localized(
         input.requestEnvelope.request.locale,
-        "Ask me a question or ask me to use a connected service. What would you like to do?",
-        "Faça uma pergunta ou peça para eu usar um serviço conectado. O que você gostaria de fazer?",
+        "Ask me a question, start an English practice session, or ask for a configured connected service. What would you like to do?",
+        "Faça uma pergunta, comece uma sessão de prática de inglês ou peça para eu usar um serviço conectado configurado. O que você gostaria de fazer?",
       ),
     );
   },
@@ -154,6 +169,25 @@ const StopIntentHandler: RequestHandler = {
   },
   handle(input) {
     return speak(input, localized(input.requestEnvelope.request.locale, "Goodbye.", "Até mais."), true);
+  },
+};
+
+const FallbackIntentHandler: RequestHandler = {
+  canHandle(input) {
+    return (
+      input.requestEnvelope.request.type === "IntentRequest" &&
+      input.requestEnvelope.request.intent.name === "AMAZON.FallbackIntent"
+    );
+  },
+  handle(input) {
+    return speak(
+      input,
+      localized(
+        input.requestEnvelope.request.locale,
+        "I didn't understand that. Ask me a question or try saying, practice English with me.",
+        "Não entendi. Faça uma pergunta ou diga: pratique inglês comigo.",
+      ),
+    );
   },
 };
 
@@ -186,6 +220,7 @@ const skillBuilder = SkillBuilders.custom()
     EnglishPracticeIntentHandler,
     HelpIntentHandler,
     StopIntentHandler,
+    FallbackIntentHandler,
     SessionEndedRequestHandler,
   )
   .addErrorHandlers(ErrorHandlerImpl);
