@@ -126,7 +126,7 @@ const ConversationIntentHandler: RequestHandler = {
         utteranceLength: userText.length,
       });
       const turnText = practiceMode
-        ? `Continue the English practice session. The learner said: ${JSON.stringify(userText)}. Speak only in natural English. Gently correct important grammar or word-choice mistakes, briefly explain the correction, then keep the conversation going with one follow-up question. Adapt to the learner's level.`
+        ? `Continue the English practice session. The learner said: ${JSON.stringify(userText)}. Speak only in natural English. Evaluate the complete sentence the learner actually said. Never claim a word is missing if it is already present, and do not invent corrections. Correct only real grammar or word-choice errors; ignore punctuation and capitalization. If the sentence is correct, say so briefly. If it needs correction, repeat the learner's full corrected sentence, never just a fragment, then explain the change in one short phrase. Continue with one simple follow-up question and adapt to the learner's level.`
         : userText;
       const result = await respondToTurn(
         getSessionMessages(input),
@@ -173,7 +173,7 @@ const EnglishPracticeIntentHandler: RequestHandler = {
       const topic = getEnglishPracticeTopic(input);
       const result = await respondToTurn(
         getSessionMessages(input),
-        `Start an English practice session${topic ? ` about ${JSON.stringify(topic)}` : ""}. Speak only in natural English. Ask me one simple question at a time and wait for my answer. When I answer, gently correct important grammar or word-choice mistakes, briefly explain the correction, and keep the conversation going with one follow-up question. Adapt to my level.`,
+        `Start an English practice session${topic ? ` about ${JSON.stringify(topic)}` : ""}. Speak only in natural English. Ask me one simple question at a time and wait for my answer. Evaluate the complete sentence I actually say. Never claim a word is missing if it is already present, and do not invent corrections. Correct only real grammar or word-choice errors; ignore punctuation and capitalization. If my sentence is correct, say so briefly. If it needs correction, repeat my full corrected sentence, never just a fragment, then explain the change in one short phrase. Continue with one simple follow-up question and adapt to my level.`,
         input.requestEnvelope.request.locale ?? "en-US",
         input.requestEnvelope.request.requestId,
       );
@@ -231,10 +231,14 @@ const FallbackIntentHandler: RequestHandler = {
   },
   handle(input) {
     const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
+    console.info("Alexa fallback intent matched", {
+      requestId: input.requestEnvelope.request.requestId,
+      practiceMode,
+    });
     return speak(
       input,
       practiceMode
-        ? "I didn't catch that. Try again with a full sentence, a short answer, or a question."
+        ? "I didn't catch that. Try a short answer, or say, repeat the question."
         : localized(
             input.requestEnvelope.request.locale,
             "I didn't understand that. Ask me a question or try saying, practice English with me.",

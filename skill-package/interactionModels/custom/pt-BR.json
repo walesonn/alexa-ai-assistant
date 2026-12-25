@@ -125,7 +125,22 @@
             "I need {utterance}",
             "can you {utterance}",
             "what is {utterance}",
-            "how do I {utterance}"
+            "how do I {utterance}",
+            "por que você está {utterance}",
+            "por que você estava {utterance}",
+            "por que isso estava {utterance}",
+            "por que isso aconteceu {utterance}",
+            "por que isso acontece {utterance}",
+            "como você está {utterance}",
+            "como foi seu {utterance}",
+            "como você fez {utterance}",
+            "como isso funciona {utterance}",
+            "o que eu devo {utterance}",
+            "o que você quer dizer com {utterance}",
+            "você pode explicar por que {utterance}",
+            "você pode me dizer por que {utterance}",
+            "não entendo {utterance}",
+            "eu não entendi {utterance}"
           ]
         },
         {

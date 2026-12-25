@@ -118,7 +118,22 @@
             "there is {utterance}",
             "there are {utterance}",
             "could it be {utterance}",
-            "maybe I should {utterance}"
+            "maybe I should {utterance}",
+            "why are you {utterance}",
+            "why were you {utterance}",
+            "why was it {utterance}",
+            "why did it {utterance}",
+            "why does it {utterance}",
+            "how are you {utterance}",
+            "how was your {utterance}",
+            "how did you {utterance}",
+            "how does it {utterance}",
+            "what should I {utterance}",
+            "what do you mean by {utterance}",
+            "can you explain why {utterance}",
+            "can you tell me why {utterance}",
+            "I do not understand {utterance}",
+            "I don't understand {utterance}"
           ]
         },
         {
