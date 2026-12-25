@@ -190,13 +190,16 @@ const FallbackIntentHandler: RequestHandler = {
     );
   },
   handle(input) {
+    const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
     return speak(
       input,
-      localized(
-        input.requestEnvelope.request.locale,
-        "I didn't understand that. Ask me a question or try saying, practice English with me.",
-        "Não entendi. Faça uma pergunta ou diga: pratique inglês comigo.",
-      ),
+      practiceMode
+        ? "I didn't catch that. Try again with a full sentence, a short answer, or a question."
+        : localized(
+            input.requestEnvelope.request.locale,
+            "I didn't understand that. Ask me a question or try saying, practice English with me.",
+            "Não entendi. Faça uma pergunta ou diga: pratique inglês comigo.",
+          ),
     );
   },
 };
