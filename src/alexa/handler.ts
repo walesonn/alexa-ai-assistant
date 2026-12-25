@@ -49,6 +49,11 @@ function getUtterance(handlerInput: HandlerInput): string | undefined {
   )?.trim();
 }
 
+function getEnglishPracticeTopic(handlerInput: HandlerInput): string | undefined {
+  const topic = (handlerInput.requestEnvelope.request as any).intent?.slots?.topic?.value;
+  return typeof topic === "string" && topic.trim().length > 0 ? topic.trim() : undefined;
+}
+
 const LaunchRequestHandler: RequestHandler = {
   canHandle(input) {
     return input.requestEnvelope.request.type === "LaunchRequest";
@@ -121,9 +126,10 @@ const EnglishPracticeIntentHandler: RequestHandler = {
   },
   async handle(input) {
     try {
+      const topic = getEnglishPracticeTopic(input);
       const result = await respondToTurn(
         getSessionMessages(input),
-        "Start an English practice session. Speak only in natural English. Ask me one simple question at a time and wait for my answer. When I answer, gently correct important grammar or word-choice mistakes, briefly explain the correction, and keep the conversation going with one follow-up question. Adapt to my level.",
+        `Start an English practice session${topic ? ` about ${JSON.stringify(topic)}` : ""}. Speak only in natural English. Ask me one simple question at a time and wait for my answer. When I answer, gently correct important grammar or word-choice mistakes, briefly explain the correction, and keep the conversation going with one follow-up question. Adapt to my level.`,
         input.requestEnvelope.request.locale ?? "en-US",
         input.requestEnvelope.request.requestId,
       );
