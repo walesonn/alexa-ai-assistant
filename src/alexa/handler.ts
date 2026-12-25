@@ -4,7 +4,7 @@ import {
   RequestHandler,
   SkillBuilders,
 } from "ask-sdk-core";
-import { Response } from "ask-sdk-model";
+import { Intent, Response } from "ask-sdk-model";
 import { ConversationMessage } from "../ai/provider";
 import { respondToTurn } from "../conversation/orchestrator";
 
@@ -28,6 +28,26 @@ function speak(
   const response = handlerInput.responseBuilder.speak(text);
   if (shouldEndSession) return response.getResponse();
   return response.reprompt(repromptText).getResponse();
+}
+
+function emptyConversationIntent(): Intent {
+  return {
+    name: "ConversationIntent",
+    confirmationStatus: "NONE",
+    slots: {
+      utterance: {
+        name: "utterance",
+        confirmationStatus: "NONE",
+      },
+    },
+  };
+}
+
+function elicitUtterance(handlerInput: HandlerInput, prompt: string): Response {
+  return handlerInput.responseBuilder
+    .speak(prompt)
+    .addElicitSlotDirective("utterance", emptyConversationIntent())
+    .getResponse();
 }
 
 function getErrorDetails(error: unknown): { errorName: string; errorCode?: string; status?: number } {
@@ -69,32 +89,20 @@ function getUtterance(handlerInput: HandlerInput): string | undefined {
   )?.trim();
 }
 
-function getEnglishPracticeTopic(handlerInput: HandlerInput): string | undefined {
-  const topic = (handlerInput.requestEnvelope.request as any).intent?.slots?.topic?.value;
-  return typeof topic === "string" && topic.trim().length > 0 ? topic.trim() : undefined;
-}
-
 const LaunchRequestHandler: RequestHandler = {
   canHandle(input) {
     return input.requestEnvelope.request.type === "LaunchRequest";
   },
-  async handle(input) {
-    try {
-      const result = await respondToTurn(
-        [],
-        "A user just launched the skill. Greet them briefly and invite them to speak.",
-        input.requestEnvelope.request.locale ?? "en-US",
-        input.requestEnvelope.request.requestId,
-      );
-      input.attributesManager.setSessionAttributes({ messages: result.messages });
-      return speak(input, result.text);
-    } catch (error) {
-      console.error("AI launch response failed", {
-        requestId: input.requestEnvelope.request.requestId,
-        errorName: error instanceof Error ? error.name : "UnknownError",
-      });
-      return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
-    }
+  handle(input) {
+    input.attributesManager.setSessionAttributes({ messages: [] });
+    return elicitUtterance(
+      input,
+      localized(
+        input.requestEnvelope.request.locale,
+        "Jarvis is ready. What would you like to tell your AI?",
+        "Jarvis está pronto. O que você gostaria de dizer à sua IA?",
+      ),
+    );
   },
 };
 
@@ -106,10 +114,9 @@ const ConversationIntentHandler: RequestHandler = {
     );
   },
   async handle(input) {
-    const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
     const userText = getUtterance(input);
     if (!userText) {
-      return speak(
+      return elicitUtterance(
         input,
         localized(
           input.requestEnvelope.request.locale,
@@ -122,69 +129,33 @@ const ConversationIntentHandler: RequestHandler = {
     try {
       console.info("Alexa conversation intent matched", {
         requestId: input.requestEnvelope.request.requestId,
-        practiceMode,
+        intentName: (input.requestEnvelope.request as any).intent?.name,
         utteranceLength: userText.length,
       });
-      const turnText = practiceMode
-        ? `Continue the English practice session. The learner said: ${JSON.stringify(userText)}. Speak only in natural English. Evaluate the complete sentence the learner actually said. Never claim a word is missing if it is already present, and do not invent corrections. Correct only real grammar or word-choice errors; ignore punctuation and capitalization. If the sentence is correct, say so briefly. If it needs correction, repeat the learner's full corrected sentence, never just a fragment, then explain the change in one short phrase. Continue with one simple follow-up question and adapt to the learner's level.`
-        : userText;
       const result = await respondToTurn(
         getSessionMessages(input),
-        turnText,
+        userText,
         input.requestEnvelope.request.locale ?? "en-US",
         input.requestEnvelope.request.requestId,
       );
-      input.attributesManager.setSessionAttributes({ messages: result.messages, englishPractice: practiceMode });
-      return speak(
+      input.attributesManager.setSessionAttributes({ messages: result.messages });
+      return elicitUtterance(
         input,
-        result.text,
-        false,
-        practiceMode
-          ? "Answer the question, ask me to repeat it, or say stop."
-          : "What would you like to talk about?",
+        `${result.text} What would you like to say next?`,
       );
     } catch (error) {
       console.error("AI conversation response failed", {
         requestId: input.requestEnvelope.request.requestId,
         ...getErrorDetails(error),
       });
-      if (practiceMode) {
-        return speak(
-          input,
-          "I heard your answer, but I couldn't reach my conversation service. Please try again in a moment.",
-          false,
-          "Try your answer again, ask me to repeat the question, or say stop.",
-        );
-      }
-      return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
-    }
-  },
-};
-
-const EnglishPracticeIntentHandler: RequestHandler = {
-  canHandle(input) {
-    return (
-      input.requestEnvelope.request.type === "IntentRequest" &&
-      input.requestEnvelope.request.intent.name === "EnglishPracticeIntent"
-    );
-  },
-  async handle(input) {
-    try {
-      const topic = getEnglishPracticeTopic(input);
-      const result = await respondToTurn(
-        getSessionMessages(input),
-        `Start an English practice session${topic ? ` about ${JSON.stringify(topic)}` : ""}. Speak only in natural English. Ask me one simple question at a time and wait for my answer. Evaluate the complete sentence I actually say. Never claim a word is missing if it is already present, and do not invent corrections. Correct only real grammar or word-choice errors; ignore punctuation and capitalization. If my sentence is correct, say so briefly. If it needs correction, repeat my full corrected sentence, never just a fragment, then explain the change in one short phrase. Continue with one simple follow-up question and adapt to my level.`,
-        input.requestEnvelope.request.locale ?? "en-US",
-        input.requestEnvelope.request.requestId,
+      return elicitUtterance(
+        input,
+        localized(
+          input.requestEnvelope.request.locale,
+          "Your speech reached Jarvis, but the AI service didn't respond. Please try again.",
+          "Sua fala chegou ao Jarvis, mas o serviço de IA não respondeu. Tente novamente.",
+        ),
       );
-      input.attributesManager.setSessionAttributes({ messages: result.messages, englishPractice: true });
-      return speak(input, result.text);
-    } catch (error) {
-      console.error("English practice response failed", {
-        requestId: input.requestEnvelope.request.requestId,
-        errorName: error instanceof Error ? error.name : "UnknownError",
-      });
-      return speak(input, FALLBACK_EN);
     }
   },
 };
@@ -201,8 +172,8 @@ const HelpIntentHandler: RequestHandler = {
       input,
       localized(
         input.requestEnvelope.request.locale,
-        "Ask me a question, start an English practice session, or ask for a configured connected service. What would you like to do?",
-        "Faça uma pergunta, comece uma sessão de prática de inglês ou peça para eu usar um serviço conectado configurado. O que você gostaria de fazer?",
+        "Say anything you want to send to your AI assistant. What would you like to say?",
+        "Diga o que quiser enviar ao seu assistente de IA. O que você gostaria de dizer?",
       ),
     );
   },
@@ -230,20 +201,18 @@ const FallbackIntentHandler: RequestHandler = {
     );
   },
   handle(input) {
-    const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
     console.info("Alexa fallback intent matched", {
       requestId: input.requestEnvelope.request.requestId,
-      practiceMode,
     });
     return speak(
       input,
-      practiceMode
-        ? "I didn't catch that. Try a short answer, or say, repeat the question."
-        : localized(
-            input.requestEnvelope.request.locale,
-            "I didn't understand that. Ask me a question or try saying, practice English with me.",
-            "Não entendi. Faça uma pergunta ou diga: pratique inglês comigo.",
-          ),
+      localized(
+        input.requestEnvelope.request.locale,
+        "Alexa didn't route that speech to Jarvis. Please say it again.",
+        "A Alexa não encaminhou essa fala para o Jarvis. Diga novamente, por favor.",
+      ),
+      false,
+      "Say your request again, or say stop.",
     );
   },
 };
@@ -274,7 +243,6 @@ const skillBuilder = SkillBuilders.custom()
   .addRequestHandlers(
     LaunchRequestHandler,
     ConversationIntentHandler,
-    EnglishPracticeIntentHandler,
     HelpIntentHandler,
     StopIntentHandler,
     FallbackIntentHandler,
