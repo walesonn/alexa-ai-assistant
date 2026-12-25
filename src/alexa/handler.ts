@@ -50,22 +50,42 @@ function elicitUtterance(handlerInput: HandlerInput, prompt: string): Response {
     .getResponse();
 }
 
-function getErrorDetails(error: unknown): { errorName: string; errorCode?: string; status?: number } {
+function getErrorDetails(error: unknown): {
+  errorName: string;
+  errorCode?: string;
+  status?: number;
+  errorMessage?: string;
+} {
   if (!error || typeof error !== "object") {
     return { errorName: "UnknownError" };
   }
 
-  const value = error as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown };
+  const value = error as {
+    name?: unknown;
+    code?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    message?: unknown;
+  };
   const status = typeof value.status === "number"
     ? value.status
     : typeof value.statusCode === "number"
       ? value.statusCode
       : undefined;
+  let message = typeof value.message === "string" ? value.message : undefined;
+  if (message) {
+    for (const [name, secret] of Object.entries(process.env)) {
+      if (/(?:KEY|TOKEN|SECRET)$/i.test(name) && secret) {
+        message = message.split(secret).join("[redacted]");
+      }
+    }
+  }
 
   return {
     errorName: typeof value.name === "string" ? value.name : "UnknownError",
     ...(typeof value.code === "string" ? { errorCode: value.code } : {}),
     ...(status === undefined ? {} : { status }),
+    ...(message ? { errorMessage: message.slice(0, 300) } : {}),
   };
 }
 
