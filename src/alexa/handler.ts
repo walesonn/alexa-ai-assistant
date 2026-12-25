@@ -99,13 +99,17 @@ const ConversationIntentHandler: RequestHandler = {
     }
 
     try {
+      const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
+      const turnText = practiceMode
+        ? `Continue the English practice session. The learner said: ${JSON.stringify(userText)}. Speak only in natural English. Gently correct important grammar or word-choice mistakes, briefly explain the correction, then keep the conversation going with one follow-up question. Adapt to the learner's level.`
+        : userText;
       const result = await respondToTurn(
         getSessionMessages(input),
-        userText,
+        turnText,
         input.requestEnvelope.request.locale ?? "en-US",
         input.requestEnvelope.request.requestId,
       );
-      input.attributesManager.setSessionAttributes({ messages: result.messages });
+      input.attributesManager.setSessionAttributes({ messages: result.messages, englishPractice: practiceMode });
       return speak(input, result.text);
     } catch (error) {
       console.error("AI conversation response failed", {
@@ -133,7 +137,7 @@ const EnglishPracticeIntentHandler: RequestHandler = {
         input.requestEnvelope.request.locale ?? "en-US",
         input.requestEnvelope.request.requestId,
       );
-      input.attributesManager.setSessionAttributes({ messages: result.messages });
+      input.attributesManager.setSessionAttributes({ messages: result.messages, englishPractice: true });
       return speak(input, result.text);
     } catch (error) {
       console.error("English practice response failed", {

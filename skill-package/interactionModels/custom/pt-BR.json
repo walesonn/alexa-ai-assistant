@@ -6,7 +6,7 @@
         {
           "name": "ConversationIntent",
           "slots": [{ "name": "utterance", "type": "AMAZON.SearchQuery" }],
-          "samples": ["me diga {utterance}", "quero saber {utterance}", "me explique {utterance}"]
+          "samples": ["{utterance}", "me diga {utterance}", "quero saber {utterance}", "me explique {utterance}"]
         },
         {
           "name": "EnglishPracticeIntent",
