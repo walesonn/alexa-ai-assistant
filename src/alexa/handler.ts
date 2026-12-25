@@ -23,10 +23,30 @@ function speak(
   handlerInput: HandlerInput,
   text: string,
   shouldEndSession = false,
+  repromptText = "What would you like to talk about?",
 ): Response {
   const response = handlerInput.responseBuilder.speak(text);
   if (shouldEndSession) return response.getResponse();
-  return response.reprompt("What would you like to talk about?").getResponse();
+  return response.reprompt(repromptText).getResponse();
+}
+
+function getErrorDetails(error: unknown): { errorName: string; errorCode?: string; status?: number } {
+  if (!error || typeof error !== "object") {
+    return { errorName: "UnknownError" };
+  }
+
+  const value = error as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown };
+  const status = typeof value.status === "number"
+    ? value.status
+    : typeof value.statusCode === "number"
+      ? value.statusCode
+      : undefined;
+
+  return {
+    errorName: typeof value.name === "string" ? value.name : "UnknownError",
+    ...(typeof value.code === "string" ? { errorCode: value.code } : {}),
+    ...(status === undefined ? {} : { status }),
+  };
 }
 
 function getSessionMessages(handlerInput: HandlerInput): ConversationMessage[] {
@@ -86,6 +106,7 @@ const ConversationIntentHandler: RequestHandler = {
     );
   },
   async handle(input) {
+    const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
     const userText = getUtterance(input);
     if (!userText) {
       return speak(
@@ -99,7 +120,11 @@ const ConversationIntentHandler: RequestHandler = {
     }
 
     try {
-      const practiceMode = input.attributesManager.getSessionAttributes().englishPractice === true;
+      console.info("Alexa conversation intent matched", {
+        requestId: input.requestEnvelope.request.requestId,
+        practiceMode,
+        utteranceLength: userText.length,
+      });
       const turnText = practiceMode
         ? `Continue the English practice session. The learner said: ${JSON.stringify(userText)}. Speak only in natural English. Gently correct important grammar or word-choice mistakes, briefly explain the correction, then keep the conversation going with one follow-up question. Adapt to the learner's level.`
         : userText;
@@ -110,12 +135,27 @@ const ConversationIntentHandler: RequestHandler = {
         input.requestEnvelope.request.requestId,
       );
       input.attributesManager.setSessionAttributes({ messages: result.messages, englishPractice: practiceMode });
-      return speak(input, result.text);
+      return speak(
+        input,
+        result.text,
+        false,
+        practiceMode
+          ? "Answer the question, ask me to repeat it, or say stop."
+          : "What would you like to talk about?",
+      );
     } catch (error) {
       console.error("AI conversation response failed", {
         requestId: input.requestEnvelope.request.requestId,
-        errorName: error instanceof Error ? error.name : "UnknownError",
+        ...getErrorDetails(error),
       });
+      if (practiceMode) {
+        return speak(
+          input,
+          "I heard your answer, but I couldn't reach my conversation service. Please try again in a moment.",
+          false,
+          "Try your answer again, ask me to repeat the question, or say stop.",
+        );
+      }
       return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
     }
   },
