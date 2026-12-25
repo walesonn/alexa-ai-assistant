@@ -1,12 +1,35 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "nemo assistant",
+      "invocationName": "jarvis assistant",
       "intents": [
         {
           "name": "ConversationIntent",
           "slots": [{ "name": "utterance", "type": "AMAZON.SearchQuery" }],
-          "samples": ["tell me {utterance}", "ask {utterance}", "say {utterance}"]
+          "samples": [
+            "tell me {utterance}",
+            "ask {utterance}",
+            "say {utterance}",
+            "help me practice English by {utterance}",
+            "correct my English when I say {utterance}",
+            "let's have an English conversation about {utterance}"
+          ]
+        },
+        {
+          "name": "EnglishPracticeIntent",
+          "slots": [],
+          "samples": [
+            "help me practice English",
+            "let's practice English",
+            "I want to improve my English",
+            "start English practice",
+            "be my English tutor",
+            "can we speak English",
+            "help me learn to speak English",
+            "let's have an English conversation",
+            "practice English with me",
+            "I want to train my English"
+          ]
         },
         { "name": "AMAZON.HelpIntent", "samples": [] },
         { "name": "AMAZON.StopIntent", "samples": [] },

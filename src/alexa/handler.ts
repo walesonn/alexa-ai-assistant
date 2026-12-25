@@ -102,6 +102,28 @@ const ConversationIntentHandler: RequestHandler = {
   },
 };
 
+const EnglishPracticeIntentHandler: RequestHandler = {
+  canHandle(input) {
+    return (
+      input.requestEnvelope.request.type === "IntentRequest" &&
+      input.requestEnvelope.request.intent.name === "EnglishPracticeIntent"
+    );
+  },
+  async handle(input) {
+    try {
+      const result = await respondToTurn(
+        getSessionMessages(input),
+        "Start an English practice session. Speak only in natural English. Ask me one simple question at a time and wait for my answer. When I answer, gently correct important grammar or word-choice mistakes, briefly explain the correction, and keep the conversation going with one follow-up question. Adapt to my level.",
+        input.requestEnvelope.request.locale ?? "en-US",
+      );
+      input.attributesManager.setSessionAttributes({ messages: result.messages });
+      return speak(input, result.text);
+    } catch {
+      return speak(input, FALLBACK_EN);
+    }
+  },
+};
+
 const HelpIntentHandler: RequestHandler = {
   canHandle(input) {
     return (
@@ -161,6 +183,7 @@ const skillBuilder = SkillBuilders.custom()
   .addRequestHandlers(
     LaunchRequestHandler,
     ConversationIntentHandler,
+    EnglishPracticeIntentHandler,
     HelpIntentHandler,
     StopIntentHandler,
     SessionEndedRequestHandler,
