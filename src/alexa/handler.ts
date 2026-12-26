@@ -161,7 +161,7 @@ const ConversationIntentHandler: RequestHandler = {
       input.attributesManager.setSessionAttributes({ messages: result.messages });
       return elicitUtterance(
         input,
-        `${result.text} What would you like to say next?`,
+        `${result.text}`,
       );
     } catch (error) {
       console.error("AI conversation response failed", {
