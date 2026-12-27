@@ -71,7 +71,26 @@ export function createConversationProvider(): ConversationProvider {
           ? [{ id: call.id, name: call.function.name, arguments: call.function.arguments }]
           : [],
       );
-      if (!text && toolCalls.length === 0) throw new Error("NVIDIA API returned no text output");
+      if (!text && toolCalls.length === 0) {
+        const diagnostic = {
+          responseId: response.id,
+          model: response.model,
+          choices: response.choices.length,
+          finishReason: response.choices[0]?.finish_reason ?? null,
+          messageRole: message?.role ?? null,
+          contentType: message?.content === null
+            ? "null"
+            : typeof message?.content,
+          contentLength: typeof message?.content === "string"
+            ? message.content.length
+            : null,
+          refusalPresent: Boolean(message?.refusal),
+          toolCalls: toolCalls.length,
+        };
+        throw new Error(
+          `NVIDIA API returned no text output: ${JSON.stringify(diagnostic)}`,
+        );
+      }
       return { text, toolCalls };
     },
   };
