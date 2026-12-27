@@ -5,8 +5,8 @@ import {
 import { callTool, discoverTools } from "../mcp/registry";
 
 const provider = createConversationProvider();
-const MAX_CONTEXT_MESSAGES = 8;
-const MAX_TOOL_CALLS_PER_TURN = 3;
+const MAX_CONTEXT_MESSAGES = 18;
+const MAX_TOOL_CALLS_PER_TURN = 300;
 const TURN_DEADLINE_MS = 7_500;
 
 function isHighImpactTool(name: string): boolean {
