@@ -189,7 +189,11 @@ function createConversationIntentHandler(
           const work = respondToTurn(conversationContext, userText, locale, input.requestEnvelope.request.requestId)
             .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
             .catch(async (error) => {
-              console.error("Background conversation task failed", { taskId, errorName: error instanceof Error ? error.name : "UnknownError" });
+              console.error("Background conversation task failed", {
+                taskId,
+                requestId: input.requestEnvelope.request.requestId,
+                ...getErrorDetails(error),
+              });
               await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
             });
           executionContext.waitUntil(work);
@@ -217,7 +221,11 @@ function createConversationIntentHandler(
       const work = respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId)
         .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
         .catch(async (error) => {
-          console.error("Background conversation task failed", { taskId, errorName: error instanceof Error ? error.name : "UnknownError" });
+          console.error("Background conversation task failed", {
+                taskId,
+                requestId: input.requestEnvelope.request.requestId,
+                ...getErrorDetails(error),
+              });
           await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
         });
       executionContext.waitUntil(work);

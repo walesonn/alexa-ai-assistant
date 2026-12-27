@@ -29,6 +29,24 @@ const MAX_RESULT_CHARS = 8_000;
 const REQUEST_TIMEOUT_MS = 1_500;
 const ajv = new Ajv({ allErrors: true, strict: false });
 
+function safeErrorDetails(error: unknown): Record<string, unknown> {
+  if (!error || typeof error !== "object") return { errorName: "UnknownError" };
+  const value = error as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; message?: unknown };
+  let message = typeof value.message === "string" ? value.message : undefined;
+  if (message) {
+    for (const [name, secret] of Object.entries(process.env)) {
+      if (/(?:KEY|TOKEN|SECRET)$/i.test(name) && secret) message = message.split(secret).join("[redacted]");
+    }
+  }
+  const status = typeof value.status === "number" ? value.status : value.statusCode;
+  return {
+    errorName: typeof value.name === "string" ? value.name : "UnknownError",
+    ...(typeof value.code === "string" ? { errorCode: value.code } : {}),
+    ...(typeof status === "number" ? { status } : {}),
+    ...(message ? { errorMessage: message.slice(0, 300) } : {}),
+  };
+}
+
 function readServers(): ServerConfig[] {
   const raw = process.env.MCP_SERVERS_JSON;
   if (!raw) return [];
@@ -123,7 +141,7 @@ export async function discoverTools(): Promise<RegisteredTool[]> {
     } catch (error) {
       console.warn("MCP discovery failed", {
         serverId: server.id,
-        errorName: error instanceof Error ? error.name : "UnknownError",
+        ...safeErrorDetails(error),
       });
     } finally {
       await client?.close().catch(() => undefined);

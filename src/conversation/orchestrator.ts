@@ -79,7 +79,13 @@ export async function respondToTurn(
           const toolBudget = deadline - Date.now();
           if (toolBudget < 250) throw new Error("Turn deadline reached");
           output = await callTool(registered, args, toolBudget);
-        } catch {
+        } catch (error) {
+          console.warn("MCP tool execution failed", {
+            requestId,
+            toolName: call.name,
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            errorCode: error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code).slice(0, 80) : undefined,
+          });
           output = "Tool execution failed because the request was invalid or the service is unavailable.";
         }
       }
