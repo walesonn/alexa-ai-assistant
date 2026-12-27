@@ -49,7 +49,7 @@ export function createConversationProvider(): ConversationProvider {
       const response = await client.chat.completions.create({
         model,
         stream: false,
-        max_tokens: 256,
+        max_tokens: 32_786,
         ...(tools.length ? { tools: tools as any, tool_choice: "auto" as const } : {}),
         messages: [
           {
