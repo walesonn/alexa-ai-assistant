@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { errorFields, logEvent } from "../observability/logger";
 
 export interface PendingJob {
   id: string;
@@ -35,36 +36,61 @@ export class D1JobStore implements JobStore {
   constructor(private readonly db: D1DatabaseBinding) {}
 
   async create(job: PendingJob): Promise<void> {
-    await this.db.prepare(
-      "INSERT INTO conversation_jobs (id, user_id, status, result, created_at, expires_at) VALUES (?, ?, 'pending', NULL, ?, ?)",
-    ).bind(job.id, job.userId, job.createdAt, job.expiresAt).run();
+    const startedAt = Date.now();
+    try {
+      await this.db.prepare(
+        "INSERT INTO conversation_jobs (id, user_id, status, result, created_at, expires_at) VALUES (?, ?, 'pending', NULL, ?, ?)",
+      ).bind(job.id, job.userId, job.createdAt, job.expiresAt).run();
+      logEvent("info", "jobs.created", { jobId: job.id, store: "d1", durationMs: Date.now() - startedAt });
+    } catch (error) {
+      logEvent("error", "jobs.create_failed", { jobId: job.id, store: "d1", durationMs: Date.now() - startedAt, ...errorFields(error) });
+      throw error;
+    }
   }
 
   async finish(id: string, result: string, failed: boolean): Promise<void> {
-    await this.db.prepare(
-      "UPDATE conversation_jobs SET status = ?, result = ? WHERE id = ? AND status = 'pending'",
-    ).bind(failed ? "failed" : "completed", failed ? `[task failed] ${result}` : result, id).run();
+    const startedAt = Date.now();
+    try {
+      await this.db.prepare(
+        "UPDATE conversation_jobs SET status = ?, result = ? WHERE id = ? AND status = 'pending'",
+      ).bind(failed ? "failed" : "completed", failed ? `[task failed] ${result}` : result, id).run();
+      logEvent("info", "jobs.finished", { jobId: id, store: "d1", status: failed ? "failed" : "completed", durationMs: Date.now() - startedAt });
+    } catch (error) {
+      logEvent("error", "jobs.finish_failed", { jobId: id, store: "d1", durationMs: Date.now() - startedAt, ...errorFields(error) });
+      throw error;
+    }
   }
 
   async takeCompleted(userId: string, now: number): Promise<PendingJob | undefined> {
-    await this.db.prepare(
-      "UPDATE conversation_jobs SET status = 'failed', result = '[task failed] That request expired before it could be completed.' WHERE status = 'pending' AND expires_at <= ?",
-    ).bind(now).run();
-    await this.db.prepare(
-      "UPDATE conversation_jobs SET status = 'failed', result = '[task failed] That result expired before you could retrieve it.' WHERE status = 'completed' AND expires_at <= ?",
-    ).bind(now).run();
-    const row = await this.db.prepare(
-      "UPDATE conversation_jobs SET status = 'delivered' WHERE id = (SELECT id FROM conversation_jobs WHERE user_id = ? AND status IN ('completed', 'failed') ORDER BY created_at LIMIT 1) RETURNING id, user_id AS userId, status, result, created_at AS createdAt, expires_at AS expiresAt",
-    ).bind(userId).first<{
-      id: string; userId: string; status: "delivered"; result: string;
-      createdAt: number; expiresAt: number;
-    }>();
-    if (!row) return undefined;
-    return {
-      ...row,
-      status: row.result.startsWith("[task failed]") ? "failed" : "completed",
-      result: row.result.replace(/^\[task failed\] /, ""),
-    };
+    const startedAt = Date.now();
+    try {
+      await this.db.prepare(
+        "UPDATE conversation_jobs SET status = 'failed', result = '[task failed] That request expired before it could be completed.' WHERE status = 'pending' AND expires_at <= ?",
+      ).bind(now).run();
+      await this.db.prepare(
+        "UPDATE conversation_jobs SET status = 'failed', result = '[task failed] That result expired before you could retrieve it.' WHERE status = 'completed' AND expires_at <= ?",
+      ).bind(now).run();
+      const row = await this.db.prepare(
+        "UPDATE conversation_jobs SET status = 'delivered' WHERE id = (SELECT id FROM conversation_jobs WHERE user_id = ? AND status IN ('completed', 'failed') ORDER BY created_at LIMIT 1) RETURNING id, user_id AS userId, status, result, created_at AS createdAt, expires_at AS expiresAt",
+      ).bind(userId).first<{
+        id: string; userId: string; status: "delivered"; result: string;
+        createdAt: number; expiresAt: number;
+      }>();
+      if (!row) {
+        logEvent("info", "jobs.poll.completed", { store: "d1", result: "none", durationMs: Date.now() - startedAt });
+        return undefined;
+      }
+      const job: PendingJob = {
+        ...row,
+        status: row.result.startsWith("[task failed]") ? "failed" : "completed",
+        result: row.result.replace(/^\[task failed\] /, ""),
+      };
+      logEvent("info", "jobs.poll.completed", { jobId: job.id, store: "d1", result: job.status, durationMs: Date.now() - startedAt });
+      return job;
+    } catch (error) {
+      logEvent("error", "jobs.poll.failed", { store: "d1", durationMs: Date.now() - startedAt, ...errorFields(error) });
+      throw error;
+    }
   }
 }
 
@@ -108,18 +134,33 @@ export class SqliteJobStore implements JobStore {
   }
 
   async create(job: PendingJob): Promise<void> {
-    this.db.prepare(
-      "INSERT INTO conversation_jobs (id, user_id, status, result, created_at, expires_at) VALUES (?, ?, 'pending', NULL, ?, ?)",
-    ).run(job.id, job.userId, job.createdAt, job.expiresAt);
+    const startedAt = Date.now();
+    try {
+      this.db.prepare(
+        "INSERT INTO conversation_jobs (id, user_id, status, result, created_at, expires_at) VALUES (?, ?, 'pending', NULL, ?, ?)",
+      ).run(job.id, job.userId, job.createdAt, job.expiresAt);
+      logEvent("info", "jobs.created", { jobId: job.id, store: "sqlite", durationMs: Date.now() - startedAt });
+    } catch (error) {
+      logEvent("error", "jobs.create_failed", { jobId: job.id, store: "sqlite", durationMs: Date.now() - startedAt, ...errorFields(error) });
+      throw error;
+    }
   }
 
   async finish(id: string, result: string, failed: boolean): Promise<void> {
-    this.db.prepare(
-      "UPDATE conversation_jobs SET status = ?, result = ? WHERE id = ? AND status = 'pending'",
-    ).run(failed ? "failed" : "completed", failed ? `[task failed] ${result}` : result, id);
+    const startedAt = Date.now();
+    try {
+      this.db.prepare(
+        "UPDATE conversation_jobs SET status = ?, result = ? WHERE id = ? AND status = 'pending'",
+      ).run(failed ? "failed" : "completed", failed ? `[task failed] ${result}` : result, id);
+      logEvent("info", "jobs.finished", { jobId: id, store: "sqlite", status: failed ? "failed" : "completed", durationMs: Date.now() - startedAt });
+    } catch (error) {
+      logEvent("error", "jobs.finish_failed", { jobId: id, store: "sqlite", durationMs: Date.now() - startedAt, ...errorFields(error) });
+      throw error;
+    }
   }
 
   async takeCompleted(userId: string, now: number): Promise<PendingJob | undefined> {
+    const startedAt = Date.now();
     this.db.prepare(
       "UPDATE conversation_jobs SET status = 'failed', result = '[task failed] That request expired before it could be completed.' WHERE status = 'pending' AND expires_at <= ?",
     ).run(now);
@@ -134,12 +175,13 @@ export class SqliteJobStore implements JobStore {
       ).get(userId) as SqliteJobRow | undefined;
       if (!row) {
         this.db.exec("COMMIT");
+        logEvent("info", "jobs.poll.completed", { store: "sqlite", result: "none", durationMs: Date.now() - startedAt });
         return undefined;
       }
       this.db.prepare("UPDATE conversation_jobs SET status = 'delivered' WHERE id = ?").run(row.id);
       this.db.exec("COMMIT");
       const result = row.result ?? "That request finished without a result.";
-      return {
+      const job: PendingJob = {
         id: row.id,
         userId: row.user_id,
         status: result.startsWith("[task failed]") ? "failed" : "completed",
@@ -147,8 +189,11 @@ export class SqliteJobStore implements JobStore {
         createdAt: row.created_at,
         expiresAt: row.expires_at,
       };
+      logEvent("info", "jobs.poll.completed", { jobId: job.id, store: "sqlite", result: job.status, durationMs: Date.now() - startedAt });
+      return job;
     } catch (error) {
       this.db.exec("ROLLBACK");
+      logEvent("error", "jobs.poll.failed", { store: "sqlite", durationMs: Date.now() - startedAt, ...errorFields(error) });
       throw error;
     }
   }

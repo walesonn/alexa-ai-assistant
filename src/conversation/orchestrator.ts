@@ -3,6 +3,7 @@ import {
   createConversationProvider,
 } from "../ai/provider";
 import { callTool, discoverTools } from "../mcp/registry";
+import { errorFields, logEvent } from "../observability/logger";
 
 const provider = createConversationProvider();
 const MAX_CONTEXT_MESSAGES = 18;
@@ -26,7 +27,18 @@ export async function respondToTurn(
     { role: "user", content: userText },
   ];
 
-  const availableTools = await discoverTools();
+  logEvent("info", "conversation.turn.started", {
+    requestId,
+    locale,
+    priorMessageCount: priorMessages.length,
+    userTextLength: userText.length,
+    deadlineMs: TURN_DEADLINE_MS,
+  });
+  const availableTools = await discoverTools(requestId);
+  logEvent("info", "conversation.tools.ready", {
+    requestId,
+    availableToolCount: availableTools.length,
+  });
   const definitions = availableTools.map((tool) => ({
     type: "function",
     function: {
@@ -38,6 +50,7 @@ export async function respondToTurn(
   const modelMessages: any[] = [...messages];
   let toolCallCount = 0;
   let text: string | undefined;
+  let providerCompleted = false;
 
   for (let round = 0; round <= MAX_TOOL_CALLS_PER_TURN; round += 1) {
     const remainingMs = deadline - Date.now();
@@ -47,9 +60,11 @@ export async function respondToTurn(
       locale,
       definitions,
       Math.min(5_000, remainingMs),
+      requestId,
     );
     if (!result.toolCalls.length) {
       text = result.text;
+      providerCompleted = true;
       break;
     }
 
@@ -78,13 +93,12 @@ export async function respondToTurn(
           const args: unknown = JSON.parse(call.arguments);
           const toolBudget = deadline - Date.now();
           if (toolBudget < 250) throw new Error("Turn deadline reached");
-          output = await callTool(registered, args, toolBudget);
+          output = await callTool(registered, args, toolBudget, requestId);
         } catch (error) {
-          console.warn("MCP tool execution failed", {
+          logEvent("error", "conversation.tool.failed", {
             requestId,
             toolName: call.name,
-            errorName: error instanceof Error ? error.name : "UnknownError",
-            errorCode: error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code).slice(0, 80) : undefined,
+            ...errorFields(error),
           });
           output = "Tool execution failed because the request was invalid or the service is unavailable.";
         }
@@ -104,18 +118,21 @@ export async function respondToTurn(
           locale,
           [],
           Math.min(5_000, finalBudget),
+          requestId,
         );
         text = final.text ?? "I couldn't complete that request. Please try again.";
+        providerCompleted = true;
       }
       break;
     }
   }
 
   if (!text) text = "I couldn't complete that request. Please try again.";
-  console.info("Conversation turn completed", {
+  logEvent("info", "conversation.turn.completed", {
     requestId,
     elapsedMs: Date.now() - startedAt,
     toolCalls: toolCallCount,
+    outcome: providerCompleted ? "completed" : "deadline_or_call_limit",
   });
   return {
     text,

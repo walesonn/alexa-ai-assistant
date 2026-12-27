@@ -166,6 +166,21 @@ Check Worker reachability with `curl https://<worker-url>/health`; it should
 return `{"ok":true}`. Use `npx wrangler tail alexa-jarvis-skill` while testing
 the skill to see whether Alexa requests reach the Worker.
 
+## Logs
+
+The app writes one structured JSON event per line to standard output/error.
+Events include timestamps, severity, event names, durations, and request IDs
+where available. Follow one Alexa turn by filtering for its `requestId`; use
+`jobId` to follow background work. Provider events include model/request IDs,
+token usage, status, and timing. MCP events include server/tool names and
+discovery or call timing. Errors include the error name, code/status, message,
+stack, and nested cause when available.
+
+Logs deliberately omit utterances, user IDs, tool arguments/results, and
+credentials. For PM2, use `pm2 logs alexa-jarvis-skill`; for Workers, use
+`npx wrangler tail alexa-jarvis-skill`. Keep the log destination configured by
+the process manager or platform so standard output and error are retained.
+
 ## Remaining work and external setup
 
 The MCP registry, discovery, provider tool calling, allowlist, and bounded

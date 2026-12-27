@@ -8,6 +8,7 @@ import { Intent, Response } from "ask-sdk-model";
 import { ConversationMessage } from "../ai/provider";
 import { respondToTurn } from "../conversation/orchestrator";
 import { BackgroundExecutionContext, createJobId, JobStore } from "../conversation/jobs";
+import { errorFields, logEvent } from "../observability/logger";
 
 function isBrazilianPortuguese(locale?: string): boolean {
   return locale?.toLowerCase().startsWith("pt-br") ?? false;
@@ -49,45 +50,6 @@ function elicitUtterance(handlerInput: HandlerInput, prompt: string): Response {
     .speak(prompt)
     .addElicitSlotDirective("utterance", emptyConversationIntent())
     .getResponse();
-}
-
-function getErrorDetails(error: unknown): {
-  errorName: string;
-  errorCode?: string;
-  status?: number;
-  errorMessage?: string;
-} {
-  if (!error || typeof error !== "object") {
-    return { errorName: "UnknownError" };
-  }
-
-  const value = error as {
-    name?: unknown;
-    code?: unknown;
-    status?: unknown;
-    statusCode?: unknown;
-    message?: unknown;
-  };
-  const status = typeof value.status === "number"
-    ? value.status
-    : typeof value.statusCode === "number"
-      ? value.statusCode
-      : undefined;
-  let message = typeof value.message === "string" ? value.message : undefined;
-  if (message) {
-    for (const [name, secret] of Object.entries(process.env)) {
-      if (/(?:KEY|TOKEN|SECRET)$/i.test(name) && secret) {
-        message = message.split(secret).join("[redacted]");
-      }
-    }
-  }
-
-  return {
-    errorName: typeof value.name === "string" ? value.name : "UnknownError",
-    ...(typeof value.code === "string" ? { errorCode: value.code } : {}),
-    ...(status === undefined ? {} : { status }),
-    ...(message ? { errorMessage: message.slice(0, 300) } : {}),
-  };
 }
 
 function getSessionMessages(handlerInput: HandlerInput): ConversationMessage[] {
@@ -189,10 +151,10 @@ function createConversationIntentHandler(
           const work = respondToTurn(conversationContext, userText, locale, input.requestEnvelope.request.requestId)
             .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
             .catch(async (error) => {
-              console.error("Background conversation task failed", {
+      logEvent("error", "conversation.background_task.failed", {
                 taskId,
                 requestId: input.requestEnvelope.request.requestId,
-                ...getErrorDetails(error),
+        ...errorFields(error),
               });
               await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
             });
@@ -205,10 +167,10 @@ function createConversationIntentHandler(
         return elicitUtterance(input, `${priorResult}${acknowledgement}`);
       }
 
-      console.info("Alexa conversation intent matched", {
+      logEvent("info", "alexa.conversation.intent_matched", {
         requestId: input.requestEnvelope.request.requestId,
         intentName: (input.requestEnvelope.request as any).intent?.name,
-        utteranceLength: userText.length,
+        inputLength: userText.length,
       });
       if (!jobStore || !executionContext || !userId) {
         const result = await respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId);
@@ -221,10 +183,10 @@ function createConversationIntentHandler(
       const work = respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId)
         .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
         .catch(async (error) => {
-          console.error("Background conversation task failed", {
+          logEvent("error", "conversation.background_task.failed", {
                 taskId,
                 requestId: input.requestEnvelope.request.requestId,
-                ...getErrorDetails(error),
+                ...errorFields(error),
               });
           await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
         });
@@ -254,9 +216,9 @@ function createConversationIntentHandler(
         "Estou trabalhando nisso. Pergunte novamente daqui a pouco para receber o resultado.",
       ));
     } catch (error) {
-      console.error("AI conversation response failed", {
+      logEvent("error", "alexa.conversation.response_failed", {
         requestId: input.requestEnvelope.request.requestId,
-        ...getErrorDetails(error),
+        ...errorFields(error),
       });
       return elicitUtterance(input, localized(
         locale,
@@ -309,7 +271,7 @@ const FallbackIntentHandler: RequestHandler = {
     );
   },
   handle(input) {
-    console.info("Alexa fallback intent matched", {
+    logEvent("info", "alexa.fallback_intent.matched", {
       requestId: input.requestEnvelope.request.requestId,
     });
     return speak(
@@ -339,9 +301,9 @@ const ErrorHandlerImpl: ErrorHandler = {
     return true;
   },
   handle(input, error) {
-    console.error("Alexa request failed", {
+    logEvent("error", "alexa.request.failed", {
       requestId: input.requestEnvelope.request.requestId,
-      errorName: error.name,
+      ...errorFields(error),
     });
     return speak(input, localized(input.requestEnvelope.request.locale, FALLBACK_EN, FALLBACK_PT));
   },
@@ -349,6 +311,16 @@ const ErrorHandlerImpl: ErrorHandler = {
 
 function createSkillBuilder(jobStore?: JobStore, executionContext?: BackgroundExecutionContext) {
 return SkillBuilders.custom()
+  .addRequestInterceptors((input) => {
+    const request = input.requestEnvelope.request as any;
+    input.attributesManager.getRequestAttributes().__logStartedAt = Date.now();
+    logEvent("info", "alexa.request.started", {
+      requestId: request.requestId,
+      requestType: request.type,
+      ...(request.type === "IntentRequest" ? { intentName: request.intent?.name } : {}),
+      locale: request.locale,
+    });
+  })
   .addRequestHandlers(
     createLaunchRequestHandler(jobStore),
     createConversationIntentHandler(jobStore, executionContext),
@@ -357,6 +329,16 @@ return SkillBuilders.custom()
     FallbackIntentHandler,
     SessionEndedRequestHandler,
   )
+  .addResponseInterceptors((input, response) => {
+    const startedAt = input.attributesManager.getRequestAttributes().__logStartedAt;
+    logEvent("info", "alexa.request.completed", {
+      requestId: input.requestEnvelope.request.requestId,
+      requestType: input.requestEnvelope.request.type,
+      durationMs: typeof startedAt === "number" ? Date.now() - startedAt : undefined,
+      responseHasSpeech: Boolean(response?.outputSpeech),
+      shouldEndSession: response?.shouldEndSession,
+    });
+  })
   .addErrorHandlers(ErrorHandlerImpl);
 }
 

@@ -7,6 +7,7 @@ import {
 } from "ask-sdk-express-adapter";
 import { createSkill } from "./alexa/handler";
 import { SqliteJobStore } from "./conversation/jobs";
+import { errorFields, logEvent } from "./observability/logger";
 
 const signatureVerifier = new SkillRequestSignatureVerifier();
 const timestampVerifier = new TimestampVerifier();
@@ -16,9 +17,7 @@ const jobs = new SqliteJobStore(process.env.JOB_DATABASE_PATH ?? "data/alexa-job
 const skillInstance = createSkill(jobs, {
   waitUntil(promise) {
     void promise.catch((error) => {
-      console.error("Background task persistence failed", {
-        errorName: error instanceof Error ? error.name : "UnknownError",
-      });
+      logEvent("error", "jobs.background_persistence.failed", errorFields(error));
     });
   },
 });
@@ -53,11 +52,20 @@ async function readBody(request: IncomingMessage): Promise<string> {
 }
 
 const server = createServer(async (request, response) => {
+  const startedAt = Date.now();
   const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
-  console.log("Node server request received", {
+  let requestId: string | undefined;
+  logEvent("info", "http.request.received", {
     method: request.method,
     path: url.pathname,
   });
+  response.once("finish", () => logEvent("info", "http.request.completed", {
+    requestId,
+    method: request.method,
+    path: url.pathname,
+    status: response.statusCode,
+    durationMs: Date.now() - startedAt,
+  }));
 
   if (request.method === "GET" && url.pathname === "/health") {
     send(response, 200, JSON.stringify({ ok: true }));
@@ -74,7 +82,21 @@ const server = createServer(async (request, response) => {
     body = await readBody(request);
   } catch (error) {
     const tooLarge = error instanceof Error && error.message === "Request body too large";
+    logEvent("warn", "http.request.body_read_failed", {
+      bodyLimitBytes: maxBodyBytes,
+      ...errorFields(error),
+    });
     send(response, tooLarge ? 413 : 400, JSON.stringify({ error: tooLarge ? "Request too large" : "Could not read request" }));
+    return;
+  }
+
+  let envelope: RequestEnvelope;
+  try {
+    envelope = JSON.parse(body) as RequestEnvelope;
+    requestId = envelope.request?.requestId;
+  } catch (error) {
+    logEvent("warn", "http.request.invalid_json", { bodyBytes: Buffer.byteLength(body), ...errorFields(error) });
+    send(response, 400, JSON.stringify({ error: "Invalid JSON" }));
     return;
   }
 
@@ -82,23 +104,14 @@ const server = createServer(async (request, response) => {
     await signatureVerifier.verify(body, request.headers);
     await timestampVerifier.verify(body);
   } catch (error) {
-    console.warn("Alexa request verification failed", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logEvent("warn", "alexa.request.verification_failed", { requestId, ...errorFields(error) });
     send(response, 400, JSON.stringify({ error: "Invalid Alexa request" }));
     return;
   }
 
-  let envelope: RequestEnvelope;
-  try {
-    envelope = JSON.parse(body) as RequestEnvelope;
-  } catch {
-    send(response, 400, JSON.stringify({ error: "Invalid JSON" }));
-    return;
-  }
-
   if (!process.env.ALEXA_SKILL_ID || getApplicationId(envelope) !== process.env.ALEXA_SKILL_ID) {
-    console.warn("Alexa skill ID check failed", {
+    logEvent("warn", "alexa.request.skill_id_rejected", {
+      requestId,
       configured: Boolean(process.env.ALEXA_SKILL_ID),
       applicationIdPresent: Boolean(getApplicationId(envelope)),
     });
@@ -110,18 +123,24 @@ const server = createServer(async (request, response) => {
     const skillResponse = await skillInstance.invoke(envelope);
     send(response, 200, JSON.stringify(skillResponse));
   } catch (error) {
-    console.error("Alexa skill invocation failed", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
+    logEvent("error", "alexa.skill.invocation_failed", { requestId, ...errorFields(error) });
     send(response, 500, JSON.stringify({ error: "Skill request failed" }));
   }
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Alexa skill server listening on 127.0.0.1:${port}`);
+  logEvent("info", "server.started", {
+    host: "127.0.0.1",
+    port,
+    nodeVersion: process.version,
+    nvidiaApiKeyConfigured: Boolean(process.env.NVIDIA_API_KEY),
+    alexaSkillIdConfigured: Boolean(process.env.ALEXA_SKILL_ID),
+    mcpServerConfigPresent: Boolean(process.env.MCP_SERVERS_JSON),
+    jobDatabaseConfigured: Boolean(process.env.JOB_DATABASE_PATH),
+  });
 });
 
 server.on("error", (error) => {
-  console.error("Alexa skill server failed to start", { errorName: error.name });
+  logEvent("error", "server.start_failed", errorFields(error));
   process.exitCode = 1;
 });

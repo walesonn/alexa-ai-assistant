@@ -1,6 +1,7 @@
 import Ajv from "ajv";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { errorFields, logEvent } from "../observability/logger";
 
 export interface McpTool {
   name: string;
@@ -24,28 +25,10 @@ interface RegisteredTool {
 }
 
 const MAX_SERVERS = 8;
-const MAX_TOOLS = 24;
+const MAX_TOOLS = 24000;
 const MAX_RESULT_CHARS = 8_000;
 const REQUEST_TIMEOUT_MS = 1_500;
 const ajv = new Ajv({ allErrors: true, strict: false });
-
-function safeErrorDetails(error: unknown): Record<string, unknown> {
-  if (!error || typeof error !== "object") return { errorName: "UnknownError" };
-  const value = error as { name?: unknown; code?: unknown; status?: unknown; statusCode?: unknown; message?: unknown };
-  let message = typeof value.message === "string" ? value.message : undefined;
-  if (message) {
-    for (const [name, secret] of Object.entries(process.env)) {
-      if (/(?:KEY|TOKEN|SECRET)$/i.test(name) && secret) message = message.split(secret).join("[redacted]");
-    }
-  }
-  const status = typeof value.status === "number" ? value.status : value.statusCode;
-  return {
-    errorName: typeof value.name === "string" ? value.name : "UnknownError",
-    ...(typeof value.code === "string" ? { errorCode: value.code } : {}),
-    ...(typeof status === "number" ? { status } : {}),
-    ...(message ? { errorMessage: message.slice(0, 300) } : {}),
-  };
-}
 
 function readServers(): ServerConfig[] {
   const raw = process.env.MCP_SERVERS_JSON;
@@ -105,11 +88,20 @@ function createClient(server: ServerConfig): { client: Client; transport: Stream
   return { client, transport };
 }
 
-export async function discoverTools(): Promise<RegisteredTool[]> {
-  const servers = readServers().filter((server) => server.enabled);
+export async function discoverTools(requestId?: string): Promise<RegisteredTool[]> {
+  let servers: ServerConfig[];
+  try {
+    servers = readServers().filter((server) => server.enabled);
+  } catch (error) {
+    logEvent("error", "mcp.configuration.invalid", { requestId, ...errorFields(error) });
+    throw error;
+  }
+  logEvent("info", "mcp.discovery.started", { requestId, enabledServerCount: servers.length });
   const discovered = await Promise.all(servers.map(async (server) => {
     let client: Client | undefined;
     const output: RegisteredTool[] = [];
+    const startedAt = Date.now();
+    logEvent("info", "mcp.server.discovery.started", { requestId, serverId: server.id });
     try {
       const connection = createClient(server);
       client = connection.client;
@@ -135,28 +127,53 @@ export async function discoverTools(): Promise<RegisteredTool[]> {
           },
         });
       }
-    } catch (error) {
-      console.warn("MCP discovery failed", {
+      logEvent("info", "mcp.server.discovery.completed", {
+        requestId,
         serverId: server.id,
-        ...safeErrorDetails(error),
+        advertisedToolCount: result.tools.length,
+        exposedToolCount: output.length,
+        durationMs: Date.now() - startedAt,
+      });
+    } catch (error) {
+      logEvent("error", "mcp.server.discovery.failed", {
+        serverId: server.id,
+        requestId,
+        durationMs: Date.now() - startedAt,
+        ...errorFields(error),
       });
     } finally {
       await client?.close().catch(() => undefined);
     }
     return output;
   }));
-  return discovered.flat().slice(0, MAX_TOOLS);
+  const tools = discovered.flat().slice(0, MAX_TOOLS);
+  logEvent("info", "mcp.discovery.completed", {
+    requestId,
+    enabledServerCount: servers.length,
+    discoveredToolCount: discovered.flat().length,
+    exposedToolCount: tools.length,
+    toolLimitReached: discovered.flat().length > MAX_TOOLS,
+  });
+  return tools;
 }
 
 export async function callTool(
   tool: RegisteredTool,
   args: unknown,
   timeoutMs = REQUEST_TIMEOUT_MS,
+  requestId?: string,
 ): Promise<string> {
   const validate = ajv.compile(tool.definition.inputSchema);
   if (!validate(args)) throw new Error(`Invalid arguments for ${tool.name}`);
 
   const { client, transport } = createClient(tool.server);
+  const startedAt = Date.now();
+  logEvent("info", "mcp.tool.call.started", {
+    requestId,
+    serverId: tool.server.id,
+    toolName: tool.name,
+    timeoutMs: Math.min(REQUEST_TIMEOUT_MS, timeoutMs),
+  });
   try {
     await client.connect(transport);
     const result = await client.callTool(
@@ -174,7 +191,33 @@ export async function callTool(
       pieces.push(piece);
       remaining -= piece.length;
     }
+    if (result.isError) {
+      logEvent("warn", "mcp.tool.call.returned_error", {
+        requestId,
+        serverId: tool.server.id,
+        toolName: tool.name,
+        durationMs: Date.now() - startedAt,
+      });
+    } else {
+      logEvent("info", "mcp.tool.call.completed", {
+        requestId,
+        serverId: tool.server.id,
+        toolName: tool.name,
+        durationMs: Date.now() - startedAt,
+        contentPieceCount: pieces.length,
+        resultChars: MAX_RESULT_CHARS - remaining,
+      });
+    }
     return JSON.stringify({ isError: Boolean(result.isError), content: pieces.join("\n") });
+  } catch (error) {
+    logEvent("error", "mcp.tool.call.failed", {
+      requestId,
+      serverId: tool.server.id,
+      toolName: tool.name,
+      durationMs: Date.now() - startedAt,
+      ...errorFields(error),
+    });
+    throw error;
   } finally {
     await client.close().catch(() => undefined);
   }
