@@ -74,9 +74,6 @@ function readServers(): ServerConfig[] {
     if (item.tools !== undefined && (!Array.isArray(item.tools) || item.tools.some((tool) => typeof tool !== "string"))) {
       throw new Error(`MCP server ${item.id} tools must be an array of tool names`);
     }
-    if (item.enabled === true && (!Array.isArray(item.tools) || item.tools.length === 0)) {
-      throw new Error(`Enabled MCP server ${item.id} must have a non-empty tool allowlist`);
-    }
     ids.add(item.id);
     return {
       id: item.id,
@@ -120,7 +117,7 @@ export async function discoverTools(): Promise<RegisteredTool[]> {
       await client.connect(transport);
       const result = await client.listTools({}, { timeout: REQUEST_TIMEOUT_MS });
       for (const definition of result.tools) {
-        if (!server.tools?.includes(definition.name)) continue;
+        if (server.tools && !server.tools.includes(definition.name)) continue;
         if (!definition.inputSchema || typeof definition.inputSchema !== "object") continue;
         const schemaText = JSON.stringify(definition.inputSchema);
         const description = definition.description?.slice(0, 2_000);

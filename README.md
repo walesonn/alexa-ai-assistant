@@ -9,7 +9,7 @@ point is `src/index.ts`; Alexa request routing lives in `src/alexa/handler.ts`.
 - Keeps a short conversation context in Alexa session attributes.
 - Routes AI turns through NVIDIA's OpenAI-compatible Chat Completions API in
   `src/ai/provider.ts`.
-- Can discover allowlisted tools from configured Streamable HTTP MCP servers,
+- Can discover tools from configured Streamable HTTP MCP servers,
   expose them to the AI model, validate arguments, and run a bounded tool loop.
 - Uses `NVIDIA_MODEL` to select the model; the default is
   `nvidia/nemotron-3.5-super-vl-120b-a12b`.
@@ -33,9 +33,11 @@ Set `NVIDIA_API_KEY` in the deployment environment. `NVIDIA_MODEL` defaults to
 ## MCP tools
 
 MCP connections are disabled by default. Configure `MCP_SERVERS_JSON` with
-explicit server IDs, HTTPS URLs, and tool allowlists. Keep each server's bearer
-token in a separate environment secret and reference its variable name with
-`tokenEnv`:
+explicit server IDs and HTTPS URLs. An enabled server exposes all tools it
+advertises, so adding a server does not require copying its tool names into
+configuration. Add an optional `tools` array only when you want to restrict
+which tools from that server are available. Keep each server's bearer token in
+a separate environment secret and reference its variable name with `tokenEnv`:
 
 ```json
 [
@@ -43,14 +45,14 @@ token in a separate environment secret and reference its variable name with
     "id": "calendar",
     "url": "https://mcp.example.com/mcp",
     "enabled": true,
-    "tokenEnv": "CALENDAR_MCP_TOKEN",
-    "tools": ["search_events", "create_event"]
+    "tokenEnv": "CALENDAR_MCP_TOKEN"
   }
 ]
 ```
 
 The model sees namespaced tools such as `calendar__search_events`. Only enabled
-servers and allowlisted tools are exposed. Discovery and calls use MCP
+servers are exposed; a server's optional `tools` array restricts its discovered
+tools. Discovery and calls use MCP
 Streamable HTTP, with per-request timeouts, schema validation, a 24-tool
 discovery cap, and at most three calls per Alexa turn. Tool names involving
 locks, doors, garages, or alarms are rejected because no confirmation flow is
