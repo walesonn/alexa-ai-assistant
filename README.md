@@ -91,6 +91,17 @@ jarvis.example.com {
 }
 ```
 
+On Linux, background task status and results are stored in SQLite at
+`data/alexa-jobs.sqlite` under the app directory. Set `JOB_DATABASE_PATH` in
+`.env` to choose another location; relative paths are resolved from the app
+working directory. The directory is created automatically and is ignored by
+Git. Back up this file if you want to retain undelivered results across host
+migration. Results are available for 24 hours. Conversation transcripts are not
+stored. If PM2 restarts while a request is running, that pending task is marked
+as failed and Alexa can report that on the user's next interaction.
+
+This uses Node's built-in `node:sqlite` module, so use Node.js 22.5 or newer.
+
 Set the Alexa HTTPS endpoint to `https://jarvis.example.com`. Check the server
 locally with `curl http://127.0.0.1:3000/health`; it should return
 `{"ok":true}`. Keep `.env` private and out of version control.
@@ -99,9 +110,38 @@ locally with `curl http://127.0.0.1:3000/health`; it should return
 
 The optional Worker entry point is `src/cloudflare.ts`; its Wrangler settings
 are in `wrangler.jsonc`. It verifies Alexa's request signature and timestamp,
-checks the skill ID, invokes the same ASK SDK skill, and returns the Alexa JSON
+checks the skill ID, invokes the ASK SDK skill, and returns the Alexa JSON
 response. Cloudflare populates the process environment from Worker bindings via
 the compatibility flags in the Wrangler config.
+
+Long requests use a Cloudflare D1 database named `alexa-jarvis-jobs`. The Worker
+waits up to two seconds for a normal answer. If work is still running, Alexa
+hears a short acknowledgement while the Worker continues it in the background.
+The result is saved with the Alexa user ID, so the next interaction can retrieve
+it even after the Alexa session ends or another Worker handles the request. A
+completed result is available for 24 hours. If you ask another question before
+it finishes, that new request is started too; the earlier result is spoken
+first the next time Alexa retrieves a completed result. Model follow-up questions are kept in the active
+Alexa session context, so answer them in that same session.
+
+Create the D1 database once, then copy its ID into `wrangler.jsonc` in place of
+`REPLACE_WITH_D1_DATABASE_ID`:
+
+```sh
+npx wrangler d1 create alexa-jarvis-jobs
+```
+
+Apply the schema locally and remotely:
+
+```sh
+npx wrangler d1 migrations apply alexa-jarvis-jobs --local
+npx wrangler d1 migrations apply alexa-jarvis-jobs --remote
+```
+
+If the `JOBS` binding is not configured, the Worker falls back to synchronous
+conversation handling. Lambda and the private Node server also remain
+synchronous; background work is enabled for the Cloudflare deployment where
+D1 provides shared durable results and `waitUntil` keeps the task alive.
 
 For local development, copy `.dev.vars.example` to `.dev.vars`, then fill in
 your NVIDIA API key and Alexa skill ID. Do not commit `.dev.vars`.
@@ -135,6 +175,7 @@ configured for Lambda, a private Node server, or Cloudflare Workers; the
 operator must supply the Alexa skill ID, provider key, endpoint, and any MCP
 credentials.
 
-Conversation history remains session-only. The backend does not persist
-transcripts, and MCP credentials are read from environment variables rather
-than stored in source-controlled files.
+Conversation history remains session-only. Background job records persist user
+IDs and task results for up to 24 hours in D1; they do not persist full
+transcripts. MCP credentials are read from environment variables rather than
+stored in source-controlled files.

@@ -3,10 +3,16 @@ import {
   SkillRequestSignatureVerifier,
   TimestampVerifier,
 } from "ask-sdk-express-adapter";
-import { skillInstance } from "./alexa/handler";
+import { createSkill } from "./alexa/handler";
+import { D1DatabaseBinding, D1JobStore } from "./conversation/jobs";
 
 interface Env {
   ALEXA_SKILL_ID: string;
+  JOBS?: D1DatabaseBinding;
+}
+
+interface ExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 const signatureVerifier = new SkillRequestSignatureVerifier();
@@ -21,7 +27,7 @@ function getApplicationId(envelope: RequestEnvelope): string | undefined {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, executionContext: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     console.log("Worker request received", {
       method: request.method,
@@ -71,7 +77,8 @@ export default {
     }
 
     try {
-      const response = await skillInstance.invoke(envelope);
+      const jobs = env.JOBS ? new D1JobStore(env.JOBS) : undefined;
+      const response = await createSkill(jobs, jobs ? executionContext : undefined).invoke(envelope);
       return new Response(JSON.stringify(response), {
         status: 200,
         headers: { "content-type": "application/json; charset=utf-8" },

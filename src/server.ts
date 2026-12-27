@@ -5,12 +5,23 @@ import {
   SkillRequestSignatureVerifier,
   TimestampVerifier,
 } from "ask-sdk-express-adapter";
-import { skillInstance } from "./alexa/handler";
+import { createSkill } from "./alexa/handler";
+import { SqliteJobStore } from "./conversation/jobs";
 
 const signatureVerifier = new SkillRequestSignatureVerifier();
 const timestampVerifier = new TimestampVerifier();
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
+const jobs = new SqliteJobStore(process.env.JOB_DATABASE_PATH ?? "data/alexa-jobs.sqlite");
+const skillInstance = createSkill(jobs, {
+  waitUntil(promise) {
+    void promise.catch((error) => {
+      console.error("Background task persistence failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    });
+  },
+});
 
 function send(response: ServerResponse, status: number, body: string): void {
   response.writeHead(status, {

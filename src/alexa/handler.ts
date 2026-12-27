@@ -7,6 +7,7 @@ import {
 import { Intent, Response } from "ask-sdk-model";
 import { ConversationMessage } from "../ai/provider";
 import { respondToTurn } from "../conversation/orchestrator";
+import { BackgroundExecutionContext, createJobId, JobStore } from "../conversation/jobs";
 
 function isBrazilianPortuguese(locale?: string): boolean {
   return locale?.toLowerCase().startsWith("pt-br") ?? false;
@@ -109,24 +110,41 @@ function getUtterance(handlerInput: HandlerInput): string | undefined {
   )?.trim();
 }
 
-const LaunchRequestHandler: RequestHandler = {
-  canHandle(input) {
-    return input.requestEnvelope.request.type === "LaunchRequest";
-  },
-  handle(input) {
-    input.attributesManager.setSessionAttributes({ messages: [] });
-    return elicitUtterance(
-      input,
-      localized(
-        input.requestEnvelope.request.locale,
-        "Jarvis is ready. What would you like to tell your AI?",
-        "Jarvis está pronto. O que você gostaria de dizer à sua IA?",
-      ),
-    );
-  },
-};
+function createLaunchRequestHandler(jobStore?: JobStore): RequestHandler {
+  return {
+    canHandle(input) {
+      return input.requestEnvelope.request.type === "LaunchRequest";
+    },
+    async handle(input) {
+      input.attributesManager.setSessionAttributes({ messages: [] });
+      const userId = (input.requestEnvelope as any).context?.System?.user?.userId as string | undefined;
+      const completed = jobStore && userId
+        ? await jobStore.takeCompleted(userId, Date.now())
+        : undefined;
+      if (completed) {
+        const result = completed.status === "failed"
+          ? localized(input.requestEnvelope.request.locale, "Your earlier request couldn't be completed. Please try it again.", "Não consegui concluir seu pedido anterior. Tente novamente.")
+          : (completed.result ?? localized(input.requestEnvelope.request.locale, "Your earlier request finished without a result.", "Seu pedido anterior terminou sem resultado."));
+        input.attributesManager.setSessionAttributes({ messages: [{ role: "assistant", content: result }] });
+        return elicitUtterance(input, result);
+      }
+      return elicitUtterance(
+        input,
+        localized(
+          input.requestEnvelope.request.locale,
+          "Jarvis is ready. What would you like to tell your AI?",
+          "Jarvis está pronto. O que você gostaria de dizer à sua IA?",
+        ),
+      );
+    },
+  };
+}
 
-const ConversationIntentHandler: RequestHandler = {
+function createConversationIntentHandler(
+  jobStore?: JobStore,
+  executionContext?: BackgroundExecutionContext,
+): RequestHandler {
+  return {
   canHandle(input) {
     return (
       input.requestEnvelope.request.type === "IntentRequest" &&
@@ -135,50 +153,112 @@ const ConversationIntentHandler: RequestHandler = {
   },
   async handle(input) {
     const userText = getUtterance(input);
-    if (!userText) {
-      return elicitUtterance(
-        input,
-        localized(
-          input.requestEnvelope.request.locale,
-          "I didn't catch that. What would you like to say?",
-          "Não entendi. O que você gostaria de dizer?",
-        ),
-      );
-    }
-
+    const locale = input.requestEnvelope.request.locale ?? "en-US";
+    const userId = (input.requestEnvelope as any).context?.System?.user?.userId as string | undefined;
     try {
+      const delivered = jobStore && userId
+        ? await jobStore.takeCompleted(userId, Date.now())
+        : undefined;
+      if (!userText) {
+        if (!delivered) return elicitUtterance(input, localized(locale, "I didn't catch that. What would you like to say?", "Não entendi. O que você gostaria de dizer?"));
+        const resultText = delivered.status === "failed"
+          ? localized(locale, "Your earlier request couldn't be completed. Please try again.", "Não consegui concluir seu pedido anterior. Tente novamente.")
+          : (delivered.result ?? localized(locale, "Your earlier request finished without a result.", "Seu pedido anterior terminou sem resultado."));
+        return elicitUtterance(input, resultText);
+      }
+      if (delivered) {
+        const completedText = delivered.status === "failed"
+          ? localized(locale, "Your earlier request couldn't be completed. Please try it again.", "Não consegui concluir seu pedido anterior. Tente novamente.")
+          : (delivered.result ?? localized(locale, "Your earlier request finished without a result.", "Seu pedido anterior terminou sem resultado."));
+        const conversationContext = [
+          ...getSessionMessages(input),
+          { role: "assistant", content: completedText } satisfies ConversationMessage,
+        ].slice(-8);
+        input.attributesManager.setSessionAttributes({ messages: conversationContext });
+        const priorResult = delivered.status === "failed"
+          ? localized(locale, "Your earlier request couldn't be completed. Please try it again. ", "Não consegui concluir seu pedido anterior. Tente novamente. ")
+          : `${localized(locale, "Your earlier result is", "O resultado anterior é")}: ${completedText}. `;
+        const acknowledgement = localized(
+          locale,
+          "I have your new request and will work on it now.",
+          "Recebi seu novo pedido e vou trabalhar nele agora.",
+        );
+        if (jobStore && executionContext && userId) {
+          const taskId = createJobId();
+          await jobStore.create({ id: taskId, userId, status: "pending", createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 });
+          const work = respondToTurn(conversationContext, userText, locale, input.requestEnvelope.request.requestId)
+            .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
+            .catch(async (error) => {
+              console.error("Background conversation task failed", { taskId, errorName: error instanceof Error ? error.name : "UnknownError" });
+              await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
+            });
+          executionContext.waitUntil(work);
+        } else {
+          const result = await respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId);
+          input.attributesManager.setSessionAttributes({ messages: result.messages });
+          return elicitUtterance(input, `${priorResult}${result.text}`);
+        }
+        return elicitUtterance(input, `${priorResult}${acknowledgement}`);
+      }
+
       console.info("Alexa conversation intent matched", {
         requestId: input.requestEnvelope.request.requestId,
         intentName: (input.requestEnvelope.request as any).intent?.name,
         utteranceLength: userText.length,
       });
-      const result = await respondToTurn(
-        getSessionMessages(input),
-        userText,
-        input.requestEnvelope.request.locale ?? "en-US",
-        input.requestEnvelope.request.requestId,
-      );
-      input.attributesManager.setSessionAttributes({ messages: result.messages });
-      return elicitUtterance(
-        input,
-        `${result.text}`,
-      );
+      if (!jobStore || !executionContext || !userId) {
+        const result = await respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId);
+        input.attributesManager.setSessionAttributes({ messages: result.messages });
+        return elicitUtterance(input, result.text);
+      }
+
+      const taskId = createJobId();
+      await jobStore.create({ id: taskId, userId, status: "pending", createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 });
+      const work = respondToTurn(getSessionMessages(input), userText, locale, input.requestEnvelope.request.requestId)
+        .then(async (result) => { await jobStore.finish(taskId, result.text, false); })
+        .catch(async (error) => {
+          console.error("Background conversation task failed", { taskId, errorName: error instanceof Error ? error.name : "UnknownError" });
+          await jobStore.finish(taskId, localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente."), true);
+        });
+      executionContext.waitUntil(work);
+      const quick = await Promise.race([
+        work.then(() => "finished" as const),
+        new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 2_000)),
+      ]);
+      if (quick === "finished") {
+        const completed = await jobStore.takeCompleted(userId, Date.now());
+        if (completed) {
+          const answer = completed.status === "failed"
+            ? localized(locale, "I couldn't complete that request. Please try again.", "Não consegui concluir esse pedido. Tente novamente.")
+            : (completed.result ?? localized(locale, "Your request finished without a result.", "Seu pedido terminou sem resultado."));
+          input.attributesManager.setSessionAttributes({ messages: [
+            ...getSessionMessages(input),
+            { role: "user", content: userText },
+            { role: "assistant", content: answer },
+          ].slice(-8) });
+          return elicitUtterance(input, answer);
+        }
+      }
+      input.attributesManager.setSessionAttributes({ messages: [...getSessionMessages(input), { role: "user", content: userText }] });
+      return elicitUtterance(input, localized(
+        locale,
+        "I’m working on that. Ask me again in a moment for the result.",
+        "Estou trabalhando nisso. Pergunte novamente daqui a pouco para receber o resultado.",
+      ));
     } catch (error) {
       console.error("AI conversation response failed", {
         requestId: input.requestEnvelope.request.requestId,
         ...getErrorDetails(error),
       });
-      return elicitUtterance(
-        input,
-        localized(
-          input.requestEnvelope.request.locale,
-          "Your speech reached Jarvis, but the AI service didn't respond. Please try again.",
-          "Sua fala chegou ao Jarvis, mas o serviço de IA não respondeu. Tente novamente.",
-        ),
-      );
+      return elicitUtterance(input, localized(
+        locale,
+        "Your request reached Jarvis, but the AI service didn't respond. Please try again.",
+        "Seu pedido chegou ao Jarvis, mas o serviço de IA não respondeu. Tente novamente.",
+      ));
     }
   },
 };
+}
 
 const HelpIntentHandler: RequestHandler = {
   canHandle(input) {
@@ -259,16 +339,22 @@ const ErrorHandlerImpl: ErrorHandler = {
   },
 };
 
-const skillBuilder = SkillBuilders.custom()
+function createSkillBuilder(jobStore?: JobStore, executionContext?: BackgroundExecutionContext) {
+return SkillBuilders.custom()
   .addRequestHandlers(
-    LaunchRequestHandler,
-    ConversationIntentHandler,
+    createLaunchRequestHandler(jobStore),
+    createConversationIntentHandler(jobStore, executionContext),
     HelpIntentHandler,
     StopIntentHandler,
     FallbackIntentHandler,
     SessionEndedRequestHandler,
   )
   .addErrorHandlers(ErrorHandlerImpl);
+}
 
-export const skillInstance = skillBuilder.create();
-export const lambdaHandler = skillBuilder.lambda();
+export function createSkill(jobStore?: JobStore, executionContext?: BackgroundExecutionContext) {
+  return createSkillBuilder(jobStore, executionContext).create();
+}
+
+export const skillInstance = createSkill();
+export const lambdaHandler = createSkillBuilder().lambda();

@@ -8,3 +8,8 @@ dist/
 lambda-package/
 function.zip
 .wrangler
+# Local SQLite job data
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
